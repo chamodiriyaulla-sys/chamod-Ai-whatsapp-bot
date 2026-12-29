@@ -44,6 +44,7 @@ function saveGroups(next) {
   groups = next;
 }
 const client = new Client({
+  authTimeoutMs: 120000,
   authStrategy: new LocalAuth({ clientId: 'chamod-ai', dataPath: path.join(dataDir, 'auth') }),
   webVersionCache: { type: 'local', path: path.join(dataDir, 'web-cache') },
   puppeteer: config.browser
