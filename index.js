@@ -15,6 +15,7 @@ function positiveInt(value, fallback, minimum) {
   return Number.isInteger(n) && n >= minimum ? n : fallback;
 }
 const limiter = createLimiter({
+  authTimeoutMs: 120000,
   cooldownMs: positiveInt(process.env.COOLDOWN_SECONDS, 12, 5) * 1000,
   dailyLimit: positiveInt(process.env.DAILY_AI_LIMIT, 100, 1)
 });
