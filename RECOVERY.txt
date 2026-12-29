@@ -1,0 +1,10 @@
+Chamod AI recovery v1.2
+
+1. Upload only index.js into the existing private repository ROOT, replacing the old index.js.
+2. On Railway, set WA_SESSION_ID=chamod-ai-v2 and PAIR_PHONE_NUMBER to your own dedicated number in international digits-only format (example 94771234567). Do not publish your real phone number in the repo.
+3. Keep /data volume, Gemini variables, and existing Dockerfile. Do not delete old authentication files.
+4. Redeploy. Expect "Pairing code ready" in logs. To retrieve privately from your PC:
+   railway ssh -- cat /data/login-code.txt
+5. On your dedicated phone: WhatsApp > Linked devices > Link a device > Link with phone number instead, then type the code. Do not share QR or code. Wait for "Chamod AI connected".
+6. If it still times out, stop repeated redeploys and check Railway CPU, RAM and network / trial status. A clean profile plus pairing mode is an experiment, not a guarantee. Do not add more profiles repeatedly; disk usage can grow. The previous session is kept untouched.
+Syntax checked. Real WhatsApp pairing requires your account and has not been live-tested.

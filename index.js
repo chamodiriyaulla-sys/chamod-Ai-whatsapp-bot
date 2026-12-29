@@ -1,12 +1,17 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
 const { Client, LocalAuth } = require('whatsapp-web.js');
 const qrcode = require('qrcode-terminal');
 const { extractPrompt, ownerCommand, eligible, createLimiter } = require('./bot');
 const { askGemini } = require('./gemini');
 const { getConfig } = require('./config');
 const config = getConfig(process.env, __dirname);
+const pairPhone = (process.env.PAIR_PHONE_NUMBER || '').trim();
+if (pairPhone && !/^[1-9][0-9]{7,14}$/.test(pairPhone)) {
+  throw new Error('PAIR_PHONE_NUMBER must be international digits only, without +, spaces or leading zero.');
+}
 
 const apiKey = (process.env.GEMINI_API_KEY || '').trim();
 const model = (process.env.GEMINI_MODEL || 'gemini-3.8-flash').trim();
@@ -15,7 +20,6 @@ function positiveInt(value, fallback, minimum) {
   return Number.isInteger(n) && n >= minimum ? n : fallback;
 }
 const limiter = createLimiter({
-
   cooldownMs: positiveInt(process.env.COOLDOWN_SECONDS, 12, 5) * 1000,
   dailyLimit: positiveInt(process.env.DAILY_AI_LIMIT, 100, 1)
 });
@@ -23,8 +27,11 @@ const dataDir = config.dataDir;
 const groupsFile = path.join(dataDir, 'enabled-groups.json');
 fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
 const qrFile = path.join(dataDir, 'login-qr.txt');
+const pairFile = path.join(dataDir, 'login-code.txt');
 function clearQR() {
-  try { fs.rmSync(qrFile, { force: true }); } catch {}
+  for (const file of [qrFile, pairFile, qrFile + '.tmp', pairFile + '.tmp']) {
+    try { fs.rmSync(file, { force: true }); } catch {}
+  }
 }
 clearQR();
 let groups = new Set();
@@ -44,13 +51,51 @@ function saveGroups(next) {
   fs.renameSync(temp, groupsFile);
   groups = next;
 }
+const sessionId = (process.env.WA_SESSION_ID || 'chamod-ai').trim();
+if (!/^[a-zA-Z0-9_-]{1,64}$/.test(sessionId)) {
+  throw new Error('WA_SESSION_ID must contain letters, digits, underscores or hyphens.');
+}
+const authDir = path.join(dataDir, 'auth');
+const profile = path.join(authDir, 'session-' + sessionId);
+// Railway volumes are exclusive to one deployment. Remove only foreign-host
+// Chromium lock symlinks, never WhatsApp account data or active local locks.
+if (config.cloud) {
+  const lock = path.join(profile, 'SingletonLock');
+  try {
+    const oldLock = fs.readlinkSync(lock);
+    const match = oldLock.match(/^(.+)-([0-9]+)$/);
+    if (match && match[1] !== os.hostname()) {
+      for (const name of ['SingletonLock', 'SingletonCookie', 'SingletonSocket']) {
+        const file = path.join(profile, name);
+        try {
+          if (fs.lstatSync(file).isSymbolicLink()) fs.unlinkSync(file);
+        } catch (error) {
+          if (error.code !== 'ENOENT') throw error;
+        }
+      }
+      console.log('Cleared stale Chromium lock from previous container.');
+    }
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+}
+console.log('Starting WhatsApp browser in ' + (pairPhone ? 'phone pairing' : 'QR') + ' mode.');
 const client = new Client({
   authTimeoutMs: 120000,
-  authStrategy: new LocalAuth({ clientId: 'chamod-ai', dataPath: path.join(dataDir, 'auth') }),
+  authStrategy: new LocalAuth({ clientId: sessionId, dataPath: authDir }),
   webVersionCache: { type: 'local', path: path.join(dataDir, 'web-cache') },
-  puppeteer: config.browser
+  puppeteer: config.browser,
+  ...(pairPhone ? { pairWithPhoneNumber: { phoneNumber: pairPhone, showNotification: true, intervalMs: 180000 } } : {})
 });
 
+client.on('code', code => {
+  if (typeof code !== 'string' || !code.trim()) return;
+  try {
+    fs.writeFileSync(pairFile + '.tmp', code.trim() + '\n', { mode: 0o600 });
+    fs.renameSync(pairFile + '.tmp', pairFile);
+    console.log('Pairing code ready. Read /data/login-code.txt in your private Railway SSH terminal. Never share the code.');
+  } catch { console.error('Could not save private pairing code.'); }
+});
 client.on('qr', qr => {
   if (config.privateQR) {
     qrcode.generate(qr, { small: true }, code => {
@@ -65,7 +110,8 @@ client.on('qr', qr => {
     qrcode.generate(qr, { small: true });
   }
 });
-client.on('authenticated', clearQR);
+client.on('authenticated', () => { clearQR(); console.log('WhatsApp authenticated. Waiting for ready.'); });
+client.on('loading_screen', percent => console.log('WhatsApp loading: ' + percent + '%'));
 client.on('ready', () => {
   clearQR();
   console.log('Chamod AI connected. Enabled groups:', groups.size);
@@ -141,8 +187,8 @@ async function shutdown(code = 0) {
 }
 process.once('SIGINT', () => void shutdown());
 process.once('SIGTERM', () => void shutdown());
-client.initialize().catch((error) => {
-  console.error("Startup error:", error.message || String(error));
-  process.exit(1);
+client.initialize().catch(async error => {
+  const detail = String(error?.message || error);
+  console.error('Startup error: ' + detail.replace(/(?:https?:\/\/)[^\s]+/g, '[URL]').slice(0, 1500));
+  await shutdown(1);
 });
-
