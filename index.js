@@ -143,6 +143,4 @@ client.initialize().catch((error) => {
   console.error("Startup error:", error.message || String(error));
   process.exit(1);
 });
-  console.error('Bot could not start. Check npm installation, browser dependencies and network.');
-  process.exit(1);
-});
+
